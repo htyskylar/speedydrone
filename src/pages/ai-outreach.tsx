@@ -6,7 +6,7 @@ import { allowed, act, formData, num } from '../http.ts';
 import { Layout, Forbidden } from '../ui/layout.tsx';
 import { Card, Kpi, Badge, Person, Empty, Status, UserSelect, When } from '../ui/components.tsx';
 import { SEGMENTS, candidates, createListFromSegment, draftForMember, setMemberOutcome, listStats } from '../ai/outreach.ts';
-import { queueEmail } from '../ai/outbox.ts';
+import { queueEmail, transport } from '../ai/outbox.ts';
 import { listUsers } from '../lib/auth.ts';
 import { all, get, insert, update } from '../db/db.ts';
 import { addDays, now, nowIso, fmtDate, rel } from '../lib/time.ts';
@@ -207,7 +207,7 @@ export function register(app: App) {
       }
       update('outreach_members', m.id, { status: 'contacted', draft_subject: f.subject, draft_body: f.body, updated_at: nowIso() });
       logActivity({ userId: user.id, entityType: 'conversation', entityId: convId, action: 'outreach_sent', detail: `Outreach (${list.name}): ${f.subject}`, customerId: m.customer_id });
-      return 'Sent (dry-run transport). A follow-up date is set for 7 days from now.';
+      return `${transport() === 'log' ? 'Recorded (dry run — not delivered)' : 'Sent through Gmail'}. A follow-up date is set for 7 days from now.`;
     });
   });
 

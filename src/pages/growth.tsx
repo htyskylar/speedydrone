@@ -85,7 +85,7 @@ function growthPage(c: Ctx) {
   const maxSrc = Math.max(1, ...sourceRows.map(([, v]) => v.inq));
 
   const bank = source('bank_feed');
-  const stale = problemSources().filter((s) => ['bank_feed', 'shopify_pos_van', 'shopify_pos_tor', 'shopify_online', 'gmail_sales'].includes(s.key));
+  const stale = problemSources().filter((s) => s.key === 'bank_feed' || s.key === 'gmail_sales' || s.key === 'shopify_online' || s.key.startsWith('shopify_pos_'));
   const tabs = [7, 30, 90].map((d) => ({ key: String(d), label: `Last ${d} days`, href: `/growth?days=${d}` }));
 
   return (

@@ -19,7 +19,9 @@ export interface StockRow {
 
 /** Which data source vouches for stock at a location (store POS feeds also carry store stock). */
 function stockSourceKey(code: string) {
-  return code === 'VAN' ? 'shopify_pos_van' : 'shopify_inventory';
+  // a store whose POS feed also carries its stock (demo: Vancouver) is only as fresh as that feed
+  const pos = get<{ key: string }>(`SELECT key FROM data_sources WHERE key = ? AND feeds LIKE '%Inventory%'`, `shopify_pos_${code.toLowerCase()}`);
+  return pos?.key ?? 'shopify_inventory';
 }
 
 export function stockBySku(skuId: number): StockRow[] {

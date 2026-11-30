@@ -9,7 +9,7 @@ import { fmtDateTime, nowIso, rel } from '../lib/time.ts';
 import { logActivity } from '../lib/activity.ts';
 import { isManager } from '../lib/auth.ts';
 import { listSources } from '../domain/dataHealth.ts';
-import { channelsToday } from '../domain/orders.ts';
+import { channelsToday, orderChannels } from '../domain/orders.ts';
 
 function deny(c: Ctx, msg = 'Only a manager can do that.') {
   setFlash(c, 'error', msg);
@@ -39,9 +39,7 @@ export function register(app: App) {
 
     const latest = (sql: string, ...p: unknown[]) => get<{ v: string | null; n: number }>(sql, ...p) ?? { v: null, n: 0 };
     const areas: Array<{ area: string; feed: string; row: { v: string | null; n: number }; note?: string }> = [
-      { area: 'Online orders', feed: 'shopify_online', row: latest(`SELECT MAX(placed_at) v, COUNT(*) n FROM orders WHERE source_key = 'shopify_online'`) },
-      { area: 'Toronto store sales', feed: 'shopify_pos_tor', row: latest(`SELECT MAX(placed_at) v, COUNT(*) n FROM orders WHERE source_key = 'shopify_pos_tor'`) },
-      { area: 'Vancouver store sales', feed: 'shopify_pos_van', row: latest(`SELECT MAX(placed_at) v, COUNT(*) n FROM orders WHERE source_key = 'shopify_pos_van'`) },
+      ...orderChannels().map((ch) => ({ area: ch.key === 'shopify_online' ? 'Online orders' : `${ch.label} sales`, feed: ch.key, row: latest(`SELECT MAX(placed_at) v, COUNT(*) n FROM orders WHERE source_key = ?`, ch.key) })),
       { area: 'Customer emails (inbound)', feed: 'gmail_sales', row: latest(`SELECT MAX(sent_at) v, COUNT(*) n FROM messages WHERE direction = 'in'`) },
       { area: 'Website sessions', feed: 'ga4', row: latest(`SELECT MAX(started_at) v, COUNT(*) n FROM web_sessions`) },
       { area: 'Search queries', feed: 'gsc', row: latest(`SELECT MAX(period_end) v, COUNT(*) n FROM search_queries WHERE source <> 'site_search'`), note: 'Google reports with a 2–3 day delay — normal.' },

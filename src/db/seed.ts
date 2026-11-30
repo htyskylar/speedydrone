@@ -1,7 +1,9 @@
+import '../env.ts';
 // Demo data for SpeedyDrone HQ. Everything is relative to "now", so the Today view is always alive.
 // All people, companies and email addresses are fictional (example.* domains). Product names and
 // prices are illustrative demo values, not a price list.
 import { initSchema, dropAll, insert, run, get, all, setMeta, tx, closeDb, db } from './db.ts';
+import { migrate } from './migrate.ts';
 import { now, addHours, addMinutes, addDays, localDayAt, fmtLong, nowIso } from '../lib/time.ts';
 import { defaultPermissions } from '../lib/auth.ts';
 import { round2 } from '../lib/format.ts';
@@ -34,6 +36,7 @@ export function seed({ reset = false } = {}) {
   seedState = 20261130;
   if (reset) dropAll();
   initSchema();
+  migrate();
 
   tx(() => {
     setMeta('seeded_at', nowIso());
@@ -59,7 +62,7 @@ export function seed({ reset = false } = {}) {
       aisha: user('Aisha Rahman', 'staff', 'Store Associate', L.TOR),
       owen: user('Owen Park', 'staff', 'Store Associate', L.VAN),
     });
-    for (const p of defaultPermissions()) insert('role_permissions', p);
+    for (const p of defaultPermissions()) run(`INSERT OR IGNORE INTO role_permissions (role, module, level) VALUES (?, ?, ?)`, p.role, p.module, p.level);
 
     // ───────── catalogue
     const product = (name: string, category: string, page: string | null, model?: string) =>
@@ -736,6 +739,10 @@ export function seed({ reset = false } = {}) {
 
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop()!);
 if (isMain) {
+  if (process.env.HQ_MODE === 'live') {
+    console.error('Refusing to load demo data into the live database. Run with HQ_MODE=demo (or remove Shopify/Google settings from .env).');
+    process.exit(1);
+  }
   const reset = process.argv.includes('--reset');
   seed({ reset });
   const { runEngines } = await import('../ai/run.ts');

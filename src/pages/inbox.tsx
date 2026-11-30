@@ -16,7 +16,7 @@ import { listTasks, STATUS_LABEL } from '../domain/tasks.ts';
 import { canPickupToday, supplyStates } from '../domain/inventory.ts';
 import { orderMoney } from '../domain/orders.ts';
 import { decisionsList, runFollowups, DECISION_LABEL, meaningful, type Decision } from '../ai/followups.ts';
-import { queueEmail, contactGuard, TRANSPORT } from '../ai/outbox.ts';
+import { queueEmail, contactGuard, transport } from '../ai/outbox.ts';
 import { journeySummary } from '../ai/journey.ts';
 
 // ───────────────────────── helpers
@@ -300,8 +300,9 @@ const StockPanel: FC<{ skuId: number; city: string | null }> = ({ skuId, city })
       </Card>
     );
   }
-  const stores = all<{ id: number; code: string; name: string }>(`SELECT id, code, name FROM locations WHERE pickup = 1 ORDER BY id`);
-  const near = stores.find((s) => (isWest(city) ? s.code === 'VAN' : s.code === 'TOR')) ?? stores[0];
+  const stores = all<{ id: number; code: string; name: string; city: string | null }>(`SELECT id, code, name, city FROM locations WHERE pickup = 1 ORDER BY id`);
+  if (!stores.length) return null;
+  const near = stores.find((s) => isWest(city) === isWest(s.city ?? '')) ?? stores[0];
   const answers = stores.map((s) => ({ s, a: canPickupToday(skuId, s.id) }));
   const st = supplyStates(skuId, near.id);
   return (
@@ -420,7 +421,7 @@ function conversationPage(c: Ctx, id: number) {
           ))}
 
           {canEdit && cv.status === 'open' ? (
-            <Card title="Reply" sub={TRANSPORT === 'log' ? 'Mail transport is in dry-run mode: the email is recorded on the conversation, nothing leaves the system.' : undefined}>
+            <Card title="Reply" sub={transport() === 'log' ? 'Mail transport is in dry-run mode: the email is recorded on the conversation, nothing leaves the system.' : undefined}>
               {!replyGuard.ok ? <div class="callout bad"><strong>Email blocked</strong>{replyGuard.reason}</div> : null}
               <form method="post" action={`/inbox/${id}/reply`} class="stack-form">
                 <label class="field">Subject<input type="text" name="subject" value={`Re: ${cv.subject}`} /></label>
@@ -958,7 +959,7 @@ export function register(app: App) {
         supersedeProposals(id);
       });
       const nf = get<{ next_follow_up_at: string | null }>(`SELECT next_follow_up_at FROM conversations WHERE id = ?`, id)?.next_follow_up_at;
-      return `Reply sent to the customer${TRANSPORT === 'log' ? ' (dry run — recorded, not delivered)' : ''}. Next follow-up: ${fmtDate(nf)}.`;
+      return `Reply sent to the customer${transport() === 'log' ? ' (dry run — recorded, not delivered)' : ''}. Next follow-up: ${fmtDate(nf)}.`;
     });
   });
 

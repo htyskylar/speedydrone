@@ -4,7 +4,7 @@
 
 An internal back office for a drone retailer (Toronto + Vancouver stores, Mississauga warehouse) that puts CRM, orders & cash, purchasing & stock, the website and staff work on **one connected record**, so anyone can follow a single piece of business — *customer email → model → which store has it → who replies → quote → order → payment/refund → bank* — and finish it.
 
-> This repository runs on **demo data** (fictional people and companies, `example.*` emails, illustrative prices). Nothing is connected to the real Shopify store, mailbox or bank yet — see [Connecting real systems](#connecting-real-systems).
+> Out of the box HQ runs on **demo data** (fictional people and companies, `example.*` emails, illustrative prices). Add Shopify and Gmail credentials to switch to your real data — see [Connecting Shopify and Gmail](#connecting-shopify-and-gmail).
 
 ## Run it
 
@@ -13,7 +13,7 @@ Requires Node.js 22.5+ (uses the built-in `node:sqlite`; no native modules).
 ```bash
 npm install
 npm run dev          # http://localhost:3000 — loads demo data on first start
-npm test             # 23 end-to-end tests of the business logic
+npm test             # 31 tests: business logic on demo data + Shopify/Gmail sync against fake APIs
 npm run seed         # wipe and rebuild the demo data
 npm run engine       # run the AI layer once from the command line
 ```
@@ -41,6 +41,7 @@ Use the **“Viewing as”** switcher (bottom-left) to see HQ as the owner, a ma
 | Website CMS | `/cms` | Pages, menus, image alt text, drafts waiting for review (with diff). |
 | Company Handbook | `/handbook` | Evidence-backed, reviewed answers (compatibility, warranty, returns, training). Only approved answers feed AI drafts. |
 | Data Health | `/data-health` | How fresh each feed is — “no orders today” vs “orders not synced yet”. |
+| Connections | `/connections` | Shopify and Gmail status, sync, Google sign-in for the sales mailbox, setup steps. |
 | Access | `/access` | People, roles, and a role × module permission matrix. |
 
 ### Layer 2 — AI that proposes the next step
@@ -90,10 +91,11 @@ src/
   db/seed.ts           demo data relative to "now"
   domain/              orders & cash, inventory, tasks, Today, data health
   ai/                  reply reading, follow-up autopilot, outbox & guardrails, journeys, outreach, content loop, insights, optional Claude client
+  integrations/        Shopify Admin GraphQL sync, Gmail import/send, sync runs and settings
   pages/               one file per module (server-rendered JSX, plain HTML forms)
   ui/                  layout, shared components, task form
 public/styles.css      the only stylesheet (light + dark)
-test/engine.test.ts    end-to-end tests on the demo data with a frozen clock
+test/                  business-logic tests on the demo data; Shopify/Gmail sync tests against fake APIs
 ```
 
 ## Configuration
@@ -104,22 +106,61 @@ test/engine.test.ts    end-to-end tests on the demo data with a frozen clock
 | `HQ_DB` | `data/hq.db` | SQLite file (`:memory:` for tests) |
 | `HQ_TZ` | `America/Toronto` | Business time zone for “today”, due dates and business hours |
 | `HQ_ENGINE_MINUTES` | `15` | How often the AI layer runs in the background (`0` = only on demand) |
-| `HQ_MAIL_TRANSPORT` | `log` | `log` = dry run |
+| `HQ_MAIL_TRANSPORT` | `log` | `log` = dry run, `gmail` = send through the connected mailbox |
+| `HQ_MODE` | auto | `demo` or `live` (live when Shopify/Google settings are present) |
+| `HQ_SYNC_MINUTES` | `10` | How often Shopify and Gmail are synced (`0` = only on demand) |
+| Shopify / Google settings | — | See `.env.example` |
 | `ANTHROPIC_API_KEY` | — | Enables Claude for reply reading and drafts |
 | `HQ_MODEL` | `claude-opus-5-5` | Claude model |
 | `HQ_LLM` | — | `off` forces rules only |
 | `HQ_NOW` | — | Freeze the clock (tests/demos) |
 
-## Connecting real systems
+## Connecting Shopify and Gmail
 
-Each feed writes into the existing tables and updates its row in `data_sources` (which drives Data Health and every freshness warning):
+HQ has two modes. **Demo** (default) runs on made-up data in `data/hq.db`. **Live** starts as soon as Shopify or Google settings are in `.env` (or with `HQ_MODE=live`) and uses a separate `data/hq-live.db`, filled only from your systems. The demo seed refuses to run against the live database.
+
+```bash
+cp .env.example .env     # fill in the values below
+npm run dev              # live mode; the first import starts automatically
+npm run sync             # or sync from the command line (add -- --full to re-import)
+```
+
+The **Connections** page (owners and managers) shows each feed's status, has *Test* / *Sync now* buttons and the same setup steps.
+
+### Shopify (read-only)
+
+1. Shopify admin → **Settings → Apps → Develop apps** (opens the Dev Dashboard) → create an app, e.g. “SpeedyDrone HQ”.
+2. Admin API scopes: `read_products, read_inventory, read_locations, read_customers, read_orders, read_all_orders` (the last one only for orders older than 60 days).
+3. Release the version and install it on the store.
+4. Put `SHOPIFY_STORE` (the `…myshopify.com` address), `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET` in `.env`. HQ exchanges them for 24-hour tokens and renews them itself. A legacy custom app's `shpat_…` token also works (`SHOPIFY_ADMIN_TOKEN`).
+
+What syncs every 10 minutes (`src/integrations/shopify.ts`, Admin GraphQL API `2026-10`; queries validated against the live store schema):
+
+| Shopify | HQ |
+|---|---|
+| Locations | `locations` + one “Shopify POS — <location>” feed each, so Today's per-store counts carry their own freshness |
+| Products & variants | `products`, `skus` (duplicate or missing SKUs get a unique code) |
+| Inventory levels per location | `inventory_levels` — on hand, and reserved = committed + reserved |
+| Customers | `customers`, with consent from email-marketing state (subscribed → granted, unsubscribed → revoked, otherwise transactional only) |
+| Orders | `orders` (web → online, POS → store at its location, draft → phone), `order_lines`, `payments` (successful sales/captures only; Affirm & co. → financing), `refunds`, `shipments` with tracking |
+
+The first import looks back `SHOPIFY_SYNC_DAYS` (365); later runs fetch only what changed. Throttling is handled; re-syncs are idempotent.
+
+### Gmail (sales inbox)
+
+1. Google Cloud Console → enable the **Gmail API** → OAuth consent screen (**Internal** if the mailbox is on Google Workspace) → **OAuth client ID → Web application** with redirect URI `<HQ_BASE_URL>/connections/gmail/callback`.
+2. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HQ_BASE_URL` and **`GMAIL_SALES_ADDRESSES=sales@…`** in `.env`.
+3. Restart, open **Connections → Connect with Google**, and sign in **as the sales mailbox**. HQ asks only for `gmail.readonly` and `gmail.send`; the refresh token is stored in the local database.
+
+Import rules (`src/integrations/gmail.ts`): only mail to/from the sales addresses (or `GMAIL_QUERY`) is read — **HQ refuses to import until that is set**, so a personal mailbox never ends up in HQ. No-reply and notification senders are skipped. Each Gmail thread becomes a conversation; the customer is matched by email (to the Shopify customer when there is one); quoted history under replies is stripped; whoever wrote last decides whose turn it is; a new customer message reopens a closed conversation.
+
+**Sending stays a dry run** until you set `HQ_MAIL_TRANSPORT=gmail`. Then replies, approved follow-ups and outreach go out from the first sales address, in the customer's Gmail thread, after the same contact rules. In live mode the “consumer quotes ≤ CAD 5,000” auto-send rule starts as *draft for approval*; turn it on under Follow-up Autopilot → Rules when you're ready.
+
+### Not connected yet
 
 | Feed | Tables | Notes |
 |---|---|---|
-| Shopify orders (online + POS per store) | `orders`, `order_lines`, `payments`, `refunds`, `shipments`, `customers` | One `data_sources` row per channel so a broken POS token only greys out that store. |
-| Shopify inventory | `inventory_levels` (on hand / reserved per SKU × location) | Bundles stay separate SKUs — “Mini 5 Pro + RC 2” ≠ “Mini 5 Pro + RC-N3”. |
-| Gmail `sales@` | `conversations`, `messages` | New inbound mail re-opens the conversation and sets `waiting_on = 'us'`. Swap the `log` transport for Gmail send. |
-| Bank feed | `bank_transactions` | Matching payouts/refunds to `payments`/`refunds`. |
+| Bank feed | `bank_transactions` | Until then, payments show “awaiting bank feed” and bank lines can be matched by hand. |
 | Supplier portal | `supplier_stock` | Availability only — never treated as our stock. |
 | GA4 / Search Console / AI answer checks | `web_sessions`, `pageviews`, `form_submissions`, `search_queries`, `ai_visibility` | |
 

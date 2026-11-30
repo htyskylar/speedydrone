@@ -1,4 +1,5 @@
 // SpeedyDrone Retail Operations HQ — web server.
+import './env.ts'; // must be first: loads .env and picks demo vs live database
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -9,6 +10,10 @@ import { type Env, takeFlash, formData } from './http.ts';
 import { seed } from './db/seed.ts';
 import { runEngines } from './ai/run.ts';
 import { ensureRules } from './ai/followups.ts';
+import { migrate } from './db/migrate.ts';
+import { bootstrapLive } from './db/bootstrap.ts';
+import { syncAll, anyIntegration } from './integrations/sync.ts';
+import { register as connections } from './pages/connections.tsx';
 
 import { register as today } from './pages/today.tsx';
 import { register as tasks } from './pages/tasks.tsx';
@@ -32,8 +37,13 @@ import { register as insights } from './pages/ai-insights.tsx';
 import { register as searchAi } from './pages/ai-search.tsx';
 
 initSchema();
+migrate();
 ensureRules();
-if (!isSeeded()) {
+const LIVE = process.env.HQ_MODE === 'live';
+if (LIVE) {
+  bootstrapLive();
+  console.log('Live mode — data comes from Shopify and Gmail (Connections page shows status).');
+} else if (!isSeeded()) {
   console.log('No data yet — loading SpeedyDrone demo data…');
   seed();
 }
@@ -73,7 +83,7 @@ app.post('/ai/run', async (c) => {
   return c.redirect(ref ? new URL(ref).pathname + new URL(ref).search : '/', 303);
 });
 
-for (const register of [today, tasks, orders, inventory, purchasing, inbox, customers, crm, growth, visitors, seo, cms, handbook, dataHealth, access, followups, analysis, outreach, insights, searchAi]) register(app);
+for (const register of [connections, today, tasks, orders, inventory, purchasing, inbox, customers, crm, growth, visitors, seo, cms, handbook, dataHealth, access, followups, analysis, outreach, insights, searchAi]) register(app);
 
 app.notFound((c) => c.html('<p style="font-family:sans-serif;padding:2rem">Not found. <a href="/">Back to Today</a></p>', 404));
 app.onError((err, c) => {
@@ -84,6 +94,19 @@ app.onError((err, c) => {
 // keep the AI layer current: scheduled sends, follow-up dates passing, new insights
 const every = Number(process.env.HQ_ENGINE_MINUTES ?? 15);
 if (every > 0) setInterval(() => runEngines({ actorId: null }).catch((e) => console.error('engine', e)), every * 60_000).unref();
+
+// pull new orders, stock, customers and email; then let the AI layer react to them
+const syncEvery = Number(process.env.HQ_SYNC_MINUTES ?? 10);
+async function syncThenThink() {
+  if (!anyIntegration()) return;
+  const r = await syncAll();
+  for (const x of r) if (!x.ok) console.error(`sync ${x.source}: ${x.detail}`);
+  await runEngines({ actorId: null });
+}
+if (syncEvery > 0) {
+  setTimeout(() => syncThenThink().catch((e) => console.error('sync', e)), 2_000).unref();
+  setInterval(() => syncThenThink().catch((e) => console.error('sync', e)), syncEvery * 60_000).unref();
+}
 
 const port = Number(process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, () => console.log(`SpeedyDrone HQ → http://localhost:${port}  (db: ${DB_PATH})`));

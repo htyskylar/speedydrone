@@ -7,9 +7,9 @@ import { addDays, now, nowIso, fmtDate, fmtLong, localDate, rel, dayDiff } from 
 import { money, parseJson } from '../lib/format.ts';
 import { logActivity } from '../lib/activity.ts';
 import { createTask } from '../domain/tasks.ts';
-import { canPickupToday } from '../domain/inventory.ts';
+import { canPickupToday, stockBySku } from '../domain/inventory.ts';
 import { readReply, type ReplyReading, INTENT_LABEL } from './reply.ts';
-import { queueEmail, contactGuard, cancelQueued } from './outbox.ts';
+import { queueEmail, contactGuard, cancelQueued, transport } from './outbox.ts';
 import { llmEnabled, classifyLatestReply, draftFollowUpEmail, type ThreadMessage } from './llm.ts';
 import { getUser, type User } from '../lib/auth.ts';
 
@@ -105,9 +105,11 @@ export function findMatchingOrder(ctx: Ctx, windowDays = 45): { order: any; matc
 function suggestOwner(ctx: Ctx): User | undefined {
   if (ctx.owner) return ctx.owner;
   const seg = ctx.customer.segment;
-  if (['agriculture', 'enterprise', 'public_safety'].includes(seg)) return get<User>(`SELECT * FROM users WHERE email LIKE 'priya@%'`);
-  if (/Vancouver|Burnaby|Surrey|Victoria|Calgary|Richmond|Kelowna|Edmonton/.test(ctx.customer.city ?? '')) return get<User>(`SELECT * FROM users WHERE email LIKE 'sofia@%'`);
-  return get<User>(`SELECT * FROM users WHERE email LIKE 'daniel@%'`);
+  const byEmail = (p: string) => get<User>(`SELECT * FROM users WHERE email LIKE ? AND active = 1`, `${p}@%`);
+  const demo = ['agriculture', 'enterprise', 'public_safety'].includes(seg) ? byEmail('priya') : /Vancouver|Burnaby|Surrey|Victoria|Calgary|Richmond|Kelowna|Edmonton/.test(ctx.customer.city ?? '') ? byEmail('sofia') : byEmail('daniel');
+  // live data: any active salesperson (least busy first), else a manager/owner
+  return demo ?? get<User>(`SELECT u.* FROM users u WHERE u.active = 1 AND u.role = 'sales' ORDER BY (SELECT COUNT(*) FROM conversations cv WHERE cv.assigned_to = u.id AND cv.status = 'open') LIMIT 1`)
+    ?? get<User>(`SELECT * FROM users WHERE active = 1 AND role IN ('manager','owner') ORDER BY role = 'manager' DESC LIMIT 1`);
 }
 
 /** Facts HQ can vouch for, to ground a reply (stock, refunds, finished internal checks, handbook). */
@@ -117,10 +119,13 @@ export function groundingFacts(ctx: Ctx): { facts: string[]; stockAnswer: Return
   const lastIn = [...ctx.thread].reverse().find((m) => m.direction === 'in');
   const text = (lastIn?.body ?? '').toLowerCase();
   if (ctx.conv.product_sku_id && /(in stock|pick (it )?up|pickup|available|have .* today)/.test(text)) {
-    const loc = /vancouver/.test(text) ? 'VAN' : 'TOR';
-    const locId = get<{ id: number }>(`SELECT id FROM locations WHERE code = ?`, loc)!.id;
+    const stores = all<{ id: number; name: string; city: string | null }>(`SELECT id, name, city FROM locations WHERE pickup = 1 ORDER BY id`);
+    const mentioned = stores.find((s) => (s.city && text.includes(s.city.toLowerCase())) || text.includes(s.name.toLowerCase()));
+    const locId = (mentioned ?? stores.find((s) => metro(s.city) === metro(ctx.customer.city)) ?? stores[0])?.id;
+    if (locId) {
     stockAnswer = canPickupToday(ctx.conv.product_sku_id, locId);
     facts.push(`Stock: ${stockAnswer.headline}`, ...stockAnswer.reasons.map((r) => `  · ${r}`), ...stockAnswer.alternatives.map((a) => `  · Option: ${a}`));
+    }
   }
   for (const t of all<any>(`SELECT title, result_note, status FROM tasks WHERE entity_type = 'conversation' AND entity_id = ? AND result_note IS NOT NULL ORDER BY updated_at DESC`, ctx.conv.id)) {
     facts.push(`Internal check (${t.status === 'done' ? 'approved' : t.status === 'in_review' ? 'submitted, awaiting review' : t.status}): “${t.title}” → ${t.result_note}`);
@@ -183,7 +188,7 @@ function composeFollowUp(ctx: Ctx, count: number): { subject: string; body: stri
   // honest stock line: only when the quoted kit is in stock somewhere a customer can pick it up
   const mainSku = ctx.quoteLines[0]?.sku_id ?? ctx.conv.product_sku_id;
   if (mainSku) {
-    const pick = all<any>(`SELECT l.name FROM inventory_levels i JOIN locations l ON l.id = i.location_id WHERE i.sku_id = ? AND l.pickup = 1 AND i.on_hand - i.reserved > 0 AND l.code <> 'VAN'`, mainSku);
+    const pick = stockBySku(mainSku).filter((r) => r.pickup && r.available > 0 && !r.stale).map((r) => ({ name: r.location }));
     if (pick.length && ctx.customer.segment !== 'agriculture') out.push('', `It's in stock at our ${pick.map((p) => p.name.replace(' Store', '')).join(' and ')} store if you'd like to see it in person.`);
   }
   if (ctx.quote) out.push('', `The quote is valid until ${fmtLong(ctx.quote.valid_until)}. No pressure either way — just reply if you'd like to go ahead or have any questions.`);
@@ -430,7 +435,7 @@ export function approveDecision(id: number, actor: User, edits: { subject?: stri
       if (res.status === 'blocked') throw new DecisionError(`Not sent: ${res.reason}`);
       update('followup_decisions', id, { decided_by: actor.id, decided_at: nowIso(), outbox_id: res.outboxId, draft_subject: c.draft!.subject, draft_body: c.draft!.body });
       afterFollowUpSent(c, rules());
-      return { message: 'Follow-up sent (dry run transport).' };
+      return { message: res.status === 'sending' ? 'Follow-up is being sent through Gmail.' : transport() === 'log' ? 'Follow-up recorded (dry run — not delivered).' : 'Follow-up sent.' };
     }
     case 'stop_chasing': {
       const lost = (c.evidence.join(' ') + c.reason).includes('declined');

@@ -313,6 +313,13 @@ CREATE TABLE IF NOT EXISTS content_opportunities (
   draft_id INTEGER, task_id INTEGER, created_at TEXT, published_at TEXT, baseline TEXT
 );
 
+-- ───────────────────────── Integrations (Shopify, Gmail)
+CREATE TABLE IF NOT EXISTS integration_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
+  status TEXT NOT NULL, records INTEGER, detail TEXT
+);
+
 CREATE INDEX IF NOT EXISTS ix_conv_customer ON conversations(customer_id);
 CREATE INDEX IF NOT EXISTS ix_msg_conv ON messages(conversation_id, sent_at);
 CREATE INDEX IF NOT EXISTS ix_orders_customer ON orders(customer_id);

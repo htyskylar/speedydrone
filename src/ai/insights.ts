@@ -22,7 +22,11 @@ export interface InsightInput {
   task: NewTask & { owner_hint?: string };
 }
 
-const userByEmail = (prefix: string) => get<{ id: number; name: string }>(`SELECT id, name FROM users WHERE email LIKE ?`, `${prefix}@%`);
+const FALLBACK_ROLE: Record<string, string[]> = { owen: ['staff', 'ops'], aisha: ['staff', 'ops'], ethan: ['ops', 'manager'], hannah: ['finance', 'manager'], marcus: ['manager', 'owner'], priya: ['sales', 'manager'], daniel: ['sales', 'manager'], sofia: ['sales', 'manager'], leo: ['marketing', 'manager'] };
+/** Demo staff by name; with live data, the first active person in the matching role. */
+const userByEmail = (prefix: string) =>
+  get<{ id: number; name: string }>(`SELECT id, name FROM users WHERE email LIKE ? AND active = 1`, `${prefix}@%`)
+  ?? (FALLBACK_ROLE[prefix] ?? ['manager', 'owner']).map((r) => get<{ id: number; name: string }>(`SELECT id, name FROM users WHERE role = ? AND active = 1 ORDER BY id LIMIT 1`, r)).find(Boolean);
 const hasOpenTask = (type: string, id: number) => !!get(`SELECT 1 FROM tasks WHERE entity_type = ? AND entity_id = ? AND status IN ('todo','in_progress','blocked','in_review','returned')`, type, id);
 const tomorrow5 = () => localDayAt(1, 17).toISOString();
 
@@ -32,7 +36,9 @@ export function detect(): InsightInput[] {
   // 1. store count doesn't match the system
   for (const d of countDiscrepancies(14)) {
     const store = get<any>(`SELECT code FROM locations WHERE id = ?`, d.location_id).code;
-    const owner = store === 'VAN' ? userByEmail('owen') : store === 'TOR' ? userByEmail('aisha') : userByEmail('ethan');
+    const demoOwner = store === 'VAN' ? userByEmail('owen') : store === 'TOR' ? userByEmail('aisha') : undefined;
+    const owner = demoOwner
+      ?? get<{ id: number; name: string }>(`SELECT id, name FROM users WHERE location_id = ? AND role IN ('staff','ops') AND active = 1 ORDER BY id LIMIT 1`, d.location_id) ?? userByEmail('ethan');
     const demand = get<{ n: number }>(`SELECT COUNT(*) n FROM conversations WHERE product_sku_id = ? AND created_at >= ?`, d.sku_id, addDays(now(), -14).toISOString())!.n;
     const diff = d.counted_qty - d.system_qty;
     out.push({

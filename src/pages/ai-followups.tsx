@@ -7,7 +7,7 @@ import { allowed, act, formData, num } from '../http.ts';
 import { Layout, Forbidden } from '../ui/layout.tsx';
 import { Card, Kpi, Badge, Person, Empty, When, Status, Tabs, Evidence, Text } from '../ui/components.tsx';
 import { decisionsList, rules, approveDecision, dismissDecision, runFollowups, DECISION_LABEL, DEFAULT_RULES, type Decision } from '../ai/followups.ts';
-import { cancelQueued, TRANSPORT } from '../ai/outbox.ts';
+import { cancelQueued, transport, transportLabel } from '../ai/outbox.ts';
 import { all, get, update } from '../db/db.ts';
 import { fmtDateTime, fmtDate, addDays, now, rel } from '../lib/time.ts';
 import { money, titleCase, parseJson } from '../lib/format.ts';
@@ -94,7 +94,7 @@ export function register(app: App) {
           <Kpi label="Waiting for a person" value={open.length} tone={open.length ? 'warn' : 'ok'} href="/ai/followups?tab=open" />
           <Kpi label="Handled automatically" value={auto.length} tone="ok" hint="Reminders set, chases stopped, follow-ups sent" href="/ai/followups?tab=history" />
           <Kpi label="Blocked by contact rules" value={all_.filter((d) => d.decision === 'blocked' && d.status === 'proposed').length + outbox.filter((o) => o.status === 'blocked').length} tone="bad" hint="Unsubscribed, do-not-contact, open complaint" />
-          <Kpi label="Queued to send" value={outbox.filter((o) => o.status === 'queued').length} tone="info" hint={`Transport: ${TRANSPORT === 'log' ? 'dry run (nothing leaves HQ)' : TRANSPORT}`} href="/ai/followups?tab=outbox" />
+          <Kpi label="Queued to send" value={outbox.filter((o) => o.status === 'queued').length} tone="info" hint={`Sending: ${transportLabel()}`} href="/ai/followups?tab=outbox" />
         </div>
         <div class="callout ai small">
           <strong>How it decides</strong>
@@ -146,7 +146,7 @@ export function register(app: App) {
         ) : null}
 
         {tab === 'outbox' ? (
-          <Card class="flush" title="Outbox" sub={TRANSPORT === 'log' ? 'Dry-run transport: emails are recorded on the conversation but not delivered. Connect Gmail to send for real.' : `Transport: ${TRANSPORT}`}>
+          <Card class="flush" title="Outbox" sub={transport() === 'log' ? 'Dry run: emails are recorded on the conversation but not delivered. Connect Gmail and set HQ_MAIL_TRANSPORT=gmail to send for real.' : `Sending through ${transportLabel()}.`}>
             {outbox.length ? (
               <div class="table-wrap">
                 <table class="table">

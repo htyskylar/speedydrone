@@ -1,11 +1,17 @@
 // Outgoing email. Every message — typed by a person or sent by an Autopilot rule — goes through here,
 // so there is one place that enforces contact rules and one record of what left the building.
-// Transport: HQ_MAIL_TRANSPORT=log (default) records the email without sending anything (dry run).
+// Transport: HQ_MAIL_TRANSPORT=log (default) records the email without sending anything (dry run);
+// HQ_MAIL_TRANSPORT=gmail sends through the connected Gmail mailbox, in the customer's thread.
 import { get, insert, update, run, all, tx } from '../db/db.ts';
 import { now, nowIso, localHour, localWeekday, localDate, atLocal, addDays } from '../lib/time.ts';
 import { logActivity } from '../lib/activity.ts';
+import { setting, gmailConfig } from '../integrations/settings.ts';
 
-export const TRANSPORT = process.env.HQ_MAIL_TRANSPORT ?? 'log';
+export type Transport = 'log' | 'gmail';
+export function transport(): Transport {
+  return setting('HQ_MAIL_TRANSPORT') === 'gmail' ? 'gmail' : 'log';
+}
+export const transportLabel = () => (transport() === 'gmail' ? `Gmail (${gmailConfig().salesAddresses[0] ?? gmailConfig().account ?? 'not connected'})` : 'dry run — nothing leaves HQ');
 
 export interface Guard { ok: boolean; reason?: string }
 
@@ -29,6 +35,7 @@ export function contactGuard(customerId: number, opts: { automated: boolean; com
       }
     }
   }
+  if (transport() === 'gmail' && !gmailConfig().connected) return { ok: false, reason: 'Sending is set to Gmail but Gmail is not connected' };
   return { ok: true };
 }
 
@@ -60,14 +67,14 @@ export interface QueueInput {
   respectHours?: boolean;
 }
 
-export interface QueueResult { outboxId: number; status: 'sent' | 'queued' | 'blocked'; reason?: string; scheduledFor?: string }
+export interface QueueResult { outboxId: number; status: 'sent' | 'queued' | 'sending' | 'blocked'; reason?: string; scheduledFor?: string }
 
 export function queueEmail(q: QueueInput): QueueResult {
   const c = get<{ email: string | null }>(`SELECT email FROM customers WHERE id = ?`, q.customerId);
   const guard = contactGuard(q.customerId, { automated: q.mode === 'auto', commercial: q.commercial ?? true, conversationId: q.conversationId });
   const base = {
     conversation_id: q.conversationId, customer_id: q.customerId, to_addr: c?.email ?? '(none)', subject: q.subject, body: q.body,
-    mode: q.mode, rule_key: q.ruleKey ?? null, created_by: q.createdBy ?? null, created_at: nowIso(), decision_id: q.decisionId ?? null, transport: TRANSPORT,
+    mode: q.mode, rule_key: q.ruleKey ?? null, created_by: q.createdBy ?? null, created_at: nowIso(), decision_id: q.decisionId ?? null, transport: transport(),
   };
   if (!guard.ok) {
     const id = insert('outbox', { ...base, status: 'blocked', block_reason: guard.reason });
@@ -79,27 +86,54 @@ export function queueEmail(q: QueueInput): QueueResult {
     return { outboxId: id, status: 'queued', scheduledFor: when };
   }
   const id = insert('outbox', { ...base, status: 'queued', scheduled_for: nowIso() });
-  deliver(id);
-  return { outboxId: id, status: 'sent' };
+  return { outboxId: id, status: deliver(id) };
 }
 
-/** Hand one queued email to the transport and record it on the conversation. */
-function deliver(outboxId: number) {
+/** Hand one queued email to the transport. Dry run completes now; Gmail sends in the background. */
+function deliver(outboxId: number): 'sent' | 'sending' {
   const o = get<any>(`SELECT * FROM outbox WHERE id = ?`, outboxId);
-  if (!o || o.status !== 'queued') return;
+  if (!o || o.status !== 'queued') return 'sent';
+  if (transport() === 'gmail') {
+    update('outbox', outboxId, { status: 'sending', transport: 'gmail' });
+    void sendPending();
+    return 'sending';
+  }
+  recordDelivered(o, null);
+  return 'sent';
+}
+
+/** Write the sent email onto the conversation and close the loop on the decision that produced it. */
+function recordDelivered(o: any, external: { id: string; threadId: string } | null) {
   tx(() => {
-    // TRANSPORT === 'log': dry run — the email is recorded but nothing leaves the system.
-    update('outbox', outboxId, { status: 'sent', sent_at: nowIso() });
+    update('outbox', o.id, { status: 'sent', sent_at: nowIso(), external_id: external?.id ?? null });
     if (o.conversation_id) {
       insert('messages', {
-        conversation_id: o.conversation_id, direction: 'out', author_user_id: o.created_by, from_addr: 'sales@speedydrone.example', to_addr: o.to_addr,
-        subject: o.subject, body: o.body + (o.mode === 'auto' ? '\n\n[Sent by Follow-up Autopilot]' : ''), sent_at: nowIso(), status: 'sent',
+        conversation_id: o.conversation_id, direction: 'out', author_user_id: o.created_by, from_addr: gmailConfig().salesAddresses[0] ?? 'sales@', to_addr: o.to_addr,
+        subject: o.subject, body: o.body + (o.mode === 'auto' ? '\n\n[Sent by Follow-up Autopilot]' : ''), sent_at: nowIso(), status: 'sent', external_id: external?.id ?? null,
       });
-      run(`UPDATE conversations SET last_outbound_at = ?, waiting_on = 'customer' WHERE id = ?`, nowIso(), o.conversation_id);
+      run(`UPDATE conversations SET last_outbound_at = ?, waiting_on = 'customer', gmail_thread_id = COALESCE(gmail_thread_id, ?) WHERE id = ?`, nowIso(), external?.threadId ?? null, o.conversation_id);
     }
-    logActivity({ userId: o.created_by, entityType: o.conversation_id ? 'conversation' : 'customer', entityId: o.conversation_id ?? o.customer_id, action: o.mode === 'auto' ? 'email_auto_sent' : 'email_sent', detail: `${o.subject}${TRANSPORT === 'log' ? ' (dry run)' : ''}`, customerId: o.customer_id });
-    if (o.decision_id) run(`UPDATE followup_decisions SET status = 'sent', outbox_id = ? WHERE id = ?`, outboxId, o.decision_id);
+    logActivity({ userId: o.created_by, entityType: o.conversation_id ? 'conversation' : 'customer', entityId: o.conversation_id ?? o.customer_id, action: o.mode === 'auto' ? 'email_auto_sent' : 'email_sent', detail: `${o.subject}${external ? '' : ' (dry run)'}`, customerId: o.customer_id });
+    if (o.decision_id) run(`UPDATE followup_decisions SET status = 'sent', outbox_id = ? WHERE id = ?`, o.id, o.decision_id);
   });
+}
+
+let sending: Promise<void> | null = null;
+/** Send everything marked 'sending' through Gmail. Safe to call repeatedly. */
+export function sendPending(): Promise<void> {
+  if (sending) return sending;
+  sending = (async () => {
+    const { sendViaGmail } = await import('../integrations/gmail.ts');
+    for (const o of all<any>(`SELECT * FROM outbox WHERE status = 'sending' ORDER BY id`)) {
+      try {
+        const r = await sendViaGmail({ conversationId: o.conversation_id, to: o.to_addr, subject: o.subject, body: o.body });
+        recordDelivered(o, r);
+      } catch (e: any) {
+        update('outbox', o.id, { status: 'failed', block_reason: `Gmail send failed: ${String(e?.message ?? e).slice(0, 300)}` });
+      }
+    }
+  })().finally(() => { sending = null; });
+  return sending;
 }
 
 /** Send queued emails whose time has come — re-checking the rules, because things change overnight. */
@@ -118,6 +152,7 @@ export function processOutbox(): { sent: number; blocked: number } {
     deliver(o.id);
     sent++;
   }
+  if (all(`SELECT id FROM outbox WHERE status = 'sending' LIMIT 1`).length) void sendPending();
   return { sent, blocked };
 }
 

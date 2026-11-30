@@ -1,3 +1,4 @@
+import '../env.ts';
 // Runs the AI layer: scheduled sends, follow-up decisions, insights and content opportunities.
 // Called on server start, every HQ_ENGINE_MINUTES (default 15), from the UI, or `npm run engine`.
 import { processOutbox } from './outbox.ts';

@@ -59,7 +59,7 @@ export const Layout: FC<PageProps> = ({ title, user, active, children, subtitle,
             <span class="brand-mark">SD</span>
             <span>
               <strong>SpeedyDrone</strong>
-              <small>Retail Operations HQ</small>
+              <small>Retail Operations HQ · {process.env.HQ_MODE === 'live' ? 'Live data' : 'Demo data'}</small>
             </span>
           </a>
           <nav>

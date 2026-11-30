@@ -76,11 +76,19 @@ export interface ChannelToday {
   trustworthy: boolean;
 }
 
+/** Order channels = the online store plus one per store location, each vouched for by its own data source. */
+export function orderChannels(): Array<{ key: string; label: string; locationId: number | null }> {
+  return all<{ key: string; name: string; location_id: number | null; loc: string | null }>(
+    `SELECT ds.key, ds.name, ds.location_id, l.name AS loc FROM data_sources ds LEFT JOIN locations l ON l.id = ds.location_id
+     WHERE ds.key = 'shopify_online' OR ds.key LIKE 'shopify_pos_%' ORDER BY ds.key <> 'shopify_online', ds.id`,
+  ).map((r) => ({ key: r.key, label: r.key === 'shopify_online' ? 'Online store' : r.loc ?? r.name.replace(/^Shopify POS — /, ''), locationId: r.location_id }));
+}
+
 /** Today's orders per channel, each with an honest verdict about data freshness. */
 export function channelsToday(): ChannelToday[] {
   const start = startOfLocalDay().toISOString();
-  const channels: Array<[string, string]> = [['shopify_online', 'Online store'], ['shopify_pos_tor', 'Toronto store'], ['shopify_pos_van', 'Vancouver store']];
-  return channels.map(([key, label]) => {
+  const channels = orderChannels();
+  return channels.map(({ key, label }) => {
     const row = get<{ n: number; rev: number }>(`SELECT COUNT(*) n, COALESCE(SUM(total),0) rev FROM orders WHERE source_key = ? AND placed_at >= ?`, key, start)!;
     const s = source(key)!;
     const trustworthy = s.fresh.state === 'fresh';

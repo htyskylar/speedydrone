@@ -41,6 +41,7 @@ export const MODULES: ModuleDef[] = [
   { key: 'cms', label: 'Website CMS', path: '/cms', group: 'Website', layer: 1, blurb: 'Pages, menus, image text and drafts waiting for review' },
   { key: 'handbook', label: 'Company Handbook', path: '/handbook', group: 'Knowledge & admin', layer: 1, blurb: 'Reviewed answers on compatibility, warranty, returns and training' },
   { key: 'data_health', label: 'Data Health', path: '/data-health', group: 'Knowledge & admin', layer: 1, blurb: 'How fresh each data feed is — “no orders” vs “not synced”' },
+  { key: 'connections', label: 'Connections', path: '/connections', group: 'Knowledge & admin', layer: 1, blurb: 'Shopify and Gmail: connection status, sync and setup' },
   { key: 'access', label: 'Access', path: '/access', group: 'Knowledge & admin', layer: 1, blurb: 'People, roles and what each role can see' },
   { key: 'followups', label: 'Follow-up Autopilot', path: '/ai/followups', group: 'AI next steps', layer: 2, blurb: 'When to follow up, when to wait, when to stop — and rule-based sending' },
   { key: 'analysis', label: 'Customer Analysis', path: '/ai/customers', group: 'AI next steps', layer: 2, blurb: 'Journeys and who is worth contacting, with the reason' },
