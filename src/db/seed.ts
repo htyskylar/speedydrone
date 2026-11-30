@@ -500,6 +500,9 @@ export function seed({ reset = false } = {}) {
       order({ customer_id: pick(bg), channel: ch, location: loc, placed_at: placed, lines: [[s, 1]], fulfillment: ch === 'online' ? 'unfulfilled' : 'picked_up' });
     }
 
+    // the two online orders holding the warehouse's reserved Mini 5 Pro + RC 2 units
+    for (const h of [20, 21]) order({ customer_id: pick(bg), channel: 'online', location: L.WH, placed_at: at(-1, h, 15), lines: [['MINI5P-RC2', 1]], fulfillment: 'unfulfilled', note: 'Allocated from warehouse stock — ships tomorrow.' });
+
     // a few background refunds
     const someOrders = all<{ id: number; total: number; placed_at: string; customer_id: number }>(`SELECT id, total, placed_at, customer_id FROM orders WHERE placed_at < ? ORDER BY id LIMIT 200`, at(-15));
     for (const o of someOrders.filter((_, i) => i % 23 === 5)) {
