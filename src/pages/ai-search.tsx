@@ -21,8 +21,8 @@ const REC_TONE: Record<string, 'warn' | 'info' | 'ai' | 'neutral'> = { placement
 const AI_PROMPT: Record<string, RegExp> = { fmc_batteries: /batteries.*fly more/i, fmc_vs_plus: /combo plus/i, agras_financing: /agras/i, pickup_today: /buy .*toronto/i, training: /certificate/i };
 
 const EVIDENCE_LABEL: Record<string, string> = {
-  questions30: 'Customer questions, last 30 days', questionsPrev30: 'Customer questions, 30 days before', pageViews30: 'Page views, last 30 days', searchImpr: 'Search impressions (this page)',
-  searchClicks: 'Search clicks (this page)', siteZeroResults: 'Site searches with no results', aiMentioned: 'AI answers mentioning us', aiChecks: 'AI answers checked', answerOnPage: 'Page check', score: 'Priority score',
+  questions30: 'Customer questions, last 30 days', questionsPrev30: 'Customer questions, 30 days before', pageViews30: 'Page views, last 30 days', searchImpr: 'Search impressions (this topic)',
+  searchClicks: 'Search clicks (this topic)', siteZeroResults: 'Site searches with no results', aiMentioned: 'AI answers mentioning us', aiChecks: 'AI answers checked', answerOnPage: 'Page check', score: 'Priority score',
 };
 
 const RecBadge: FC<{ r: string }> = ({ r }) => <Badge tone={REC_TONE[r] ?? 'neutral'}>{REC_LABEL[r] ?? r}</Badge>;
@@ -242,7 +242,7 @@ export function register(app: App) {
             <div class="kpis">
               <Kpi label="Customer questions (30d)" value={s.questions30} hint={<Trend now={s.questions30} prev={s.questionsPrev30} />} tone={s.questions30 ? 'warn' : 'neutral'} />
               <Kpi label="Page views (30d)" value={s.pageViews30} hint={`${s.pageInquiries30} website inquiries from the page`} />
-              <Kpi label="Search impressions (this page)" value={s.searchImpr.toLocaleString()} hint={`${ctrPct}% click-through`} />
+              <Kpi label="Search impressions (this topic)" value={s.searchImpr.toLocaleString()} hint={`${ctrPct}% click-through`} />
               <Kpi label="Site searches, no result" value={s.siteZeroResults} tone={s.siteZeroResults ? 'bad' : 'neutral'} hint={`of ${s.siteSearches} searches`} />
               <Kpi label="AI answers mention us" value={s.aiChecks ? `${s.aiMentioned}/${s.aiChecks}` : '—'} tone={s.aiChecks && !s.aiMentioned ? 'warn' : 'neutral'} />
             </div>
