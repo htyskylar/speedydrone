@@ -120,7 +120,7 @@ test/                  business-logic tests on the demo data; Shopify/Gmail sync
 HQ has two modes. **Demo** (default) runs on made-up data in `data/hq.db`. **Live** starts as soon as Shopify or Google settings are in `.env` (or with `HQ_MODE=live`) and uses a separate `data/hq-live.db`, filled only from your systems. The demo seed refuses to run against the live database.
 
 ```bash
-cp .env.example .env     # fill in the values below
+npm run setup            # asks for the values below and writes .env (or copy .env.example)
 npm run dev              # live mode; the first import starts automatically
 npm run sync             # or sync from the command line (add -- --full to re-import)
 ```

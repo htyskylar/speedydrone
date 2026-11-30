@@ -14,7 +14,8 @@
     "engine": "tsx src/ai/run.ts",
     "test": "node --test --import tsx test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "sync": "tsx src/integrations/cli.ts"
+    "sync": "tsx src/integrations/cli.ts",
+    "setup": "node scripts/setup.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
