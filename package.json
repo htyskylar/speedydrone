@@ -1,0 +1,26 @@
+{
+  "name": "speedydrone-hq",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpeedyDrone Retail Operations HQ — internal CRM + ERP back office with an AI next-step layer",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "seed": "tsx src/db/seed.ts --reset",
+    "engine": "tsx src/ai/run.ts",
+    "test": "node --test --import tsx test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.8.0",
+    "@hono/node-server": "2.1.8",
+    "hono": "4.13.18"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
