@@ -83,7 +83,8 @@ export function topicStats(t: Topic): TopicStats {
   const page = get<any>(`SELECT id, path, body, title FROM cms_pages WHERE path = ?`, t.page) ?? null;
   const views = get<{ n: number }>(`SELECT COUNT(*) n FROM pageviews WHERE path = ? AND viewed_at >= ?`, t.page, d30)!.n;
   const inq = get<{ n: number }>(`SELECT COUNT(*) n FROM form_submissions WHERE path = ? AND submitted_at >= ?`, t.page, d30)!.n;
-  const queries = all<any>(`SELECT query, impressions, clicks, position FROM search_queries WHERE source IN ('google','bing') AND page_path = ? ORDER BY impressions DESC`, t.page).filter((q) => t.query.test(q.query));
+  // search demand for the topic anywhere on the site (e.g. RC 2 queries land on the blog article, not the product page)
+  const queries = all<any>(`SELECT query, page_path, impressions, clicks, position FROM search_queries WHERE source IN ('google','bing') ORDER BY impressions DESC`).filter((q) => t.query.test(q.query));
   const site = all<any>(`SELECT impressions, results FROM search_queries WHERE source = 'site_search'`).length
     ? all<any>(`SELECT query, impressions, results FROM search_queries WHERE source = 'site_search'`).filter((q) => t.query.test(q.query))
     : [];
