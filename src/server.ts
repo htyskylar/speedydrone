@@ -32,12 +32,13 @@ import { register as insights } from './pages/ai-insights.tsx';
 import { register as searchAi } from './pages/ai-search.tsx';
 
 initSchema();
+ensureRules();
 if (!isSeeded()) {
   console.log('No data yet — loading SpeedyDrone demo data…');
   seed();
-  await runEngines({ actorId: null });
 }
-ensureRules();
+// catch up on anything that became due while the server was off (follow-up dates, scheduled sends)
+await runEngines({ actorId: null });
 
 const app = new Hono<Env>();
 

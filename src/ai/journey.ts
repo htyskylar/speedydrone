@@ -1,7 +1,7 @@
 // Customer journey: first discovery → inquiry → quote → purchase → after-sales, built ONLY from
 // links we can prove (same session, same email, record references). Every step says how it is linked.
 import { all, get } from '../db/db.ts';
-import { money } from '../lib/format.ts';
+import { money, truncate } from '../lib/format.ts';
 import { fmtDate } from '../lib/time.ts';
 
 export type Stage = 'discover' | 'inquire' | 'quote' | 'purchase' | 'after_sales';
@@ -32,7 +32,7 @@ export function journey(customerId: number): JourneyStep[] {
     const after = all<any>(`SELECT 1 FROM orders WHERE customer_id = ? AND placed_at < ?`, customerId, cv.created_at).length > 0 && ['after_sales', 'training', 'warranty', 'price_match'].includes(cv.topic);
     const viaForm = get(`SELECT id FROM form_submissions WHERE conversation_id = ?`, cv.id);
     if (viaForm) continue; // already shown as the form step
-    steps.push({ at: cv.created_at, stage: after ? 'after_sales' : 'inquire', title: `${cv.channel === 'phone' ? 'Phone call' : cv.channel === 'walk_in' ? 'Store visit' : 'Email'}: ${cv.subject}`, detail: cv.first_in ? `“${cv.first_in.split('\n')[0].slice(0, 140)}”` : 'Logged by staff', href: `/inbox/${cv.id}`, link: cv.channel === 'email' || cv.channel === 'web_form' ? `Sent from ${c.email}` : 'Logged by staff on the customer record', strength: 'verified' });
+    steps.push({ at: cv.created_at, stage: after ? 'after_sales' : 'inquire', title: `${cv.channel === 'phone' ? 'Phone call' : cv.channel === 'walk_in' ? 'Store visit' : 'Email'}: ${cv.subject}`, detail: cv.first_in ? `“${truncate(cv.first_in.split('\n').filter((l: string) => l.trim() && !/^(hi|hello|hey)\b[^.?!]*,?$/i.test(l.trim())).join(' '), 160)}”` : 'Logged by staff', href: `/inbox/${cv.id}`, link: cv.channel === 'email' || cv.channel === 'web_form' ? `Sent from ${c.email}` : 'Logged by staff on the customer record', strength: 'verified' });
   }
   for (const q of all<any>(`SELECT * FROM quotes WHERE customer_id = ? AND sent_at IS NOT NULL ORDER BY sent_at`, customerId)) {
     steps.push({ at: q.sent_at, stage: 'quote', title: `Quote ${q.number} sent — ${money(q.total)}`, detail: `Status: ${q.status}${q.chase_stopped_reason ? ` · ${q.chase_stopped_reason}` : ''}`, href: `/inbox/quotes/${q.id}`, link: q.conversation_id ? 'Sent in the customer’s email thread' : 'Created on the customer record', strength: 'verified' });
